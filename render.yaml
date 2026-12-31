@@ -13,5 +13,7 @@ services:
         value: https://router.project-osrm.org
       - key: PHOTON_URL
         value: https://photon.komoot.io
+      - key: GEOCODING_URL
+        value: https://geocoding-api.open-meteo.com/v1/search
       - key: WEATHER_URL
         value: https://api.open-meteo.com/v1/forecast

@@ -7,7 +7,7 @@ import requests
 from django.core.cache import cache
 from django.test import SimpleTestCase
 
-from .providers import METERS_PER_MILE, ProviderError, fetch_forecasts, forecast_hour, geocode, get_json, get_routes, sample_checkpoints
+from .providers import METERS_PER_MILE, ProviderError, ProviderUnavailable, fetch_forecasts, forecast_hour, geocode, get_json, get_routes, sample_checkpoints
 from .risk import classify_weather, recommend, summarize
 from .views import build_plan, validate_request
 
@@ -158,6 +158,27 @@ class ProviderTests(SimpleTestCase):
         mocked.return_value["features"][0]["properties"]["type"] = "house"
         with self.assertRaisesMessage(ProviderError, "did not return a city"):
             geocode("Chicago, IL, USA")
+
+    @patch("routing.providers.geocode_photon", side_effect=ProviderUnavailable("Photon could not be reached"))
+    @patch("routing.providers.get_json")
+    def test_falls_back_to_open_meteo_and_matches_state(self, mocked, photon):
+        mocked.return_value = {"results": [
+            {"name": "Springfield", "admin1": "Missouri", "country": "United States", "country_code": "US",
+             "feature_code": "PPLA2", "latitude": 37.2, "longitude": -93.3},
+            {"name": "Springfield", "admin1": "Illinois", "country": "United States", "country_code": "US",
+             "feature_code": "PPLA", "latitude": 39.8, "longitude": -89.6},
+        ]}
+        result = geocode("Springfield, IL, USA")
+        self.assertEqual(result["coordinates"], [-89.6, 39.8])
+        self.assertEqual(result["name"], "Springfield, Illinois, United States")
+        mocked.return_value = {"results": []}
+        with self.assertRaisesMessage(ProviderError, "No city found"):
+            geocode("Nowhere, ZZ")
+
+    @patch("routing.providers.requests.get", side_effect=requests.ConnectionError)
+    def test_connection_refused_is_unavailable(self, mocked):
+        with self.assertRaises(ProviderUnavailable):
+            get_json("Photon geocoding", "https://example.test", {})
 
     @patch("routing.providers.get_json")
     def test_coordinates_bypass_geocoding(self, mocked):

@@ -17,6 +17,10 @@ class ProviderError(Exception):
     pass
 
 
+class ProviderUnavailable(ProviderError):
+    """The provider could not be reached (connection refused, DNS, timeout)."""
+
+
 def get_json(provider, url, params):
     cache_key = hashlib.sha256((url + json.dumps(params, sort_keys=True)).encode()).hexdigest()
     cached = cache.get(cache_key)
@@ -30,7 +34,10 @@ def get_json(provider, url, params):
         response.raise_for_status()
         data = response.json()
     except requests.Timeout as error:
-        raise ProviderError(f"{provider} timed out. Please try again.") from error
+        raise ProviderUnavailable(f"{provider} timed out. Please try again.") from error
+    except requests.ConnectionError as error:
+        logger.warning("%s could not be reached: %s", provider, error)
+        raise ProviderUnavailable(f"{provider} could not be reached. Please try again later.") from error
     except (requests.RequestException, ValueError) as error:
         status = getattr(getattr(error, "response", None), "status_code", None)
         logger.warning("%s request failed (status %s): %s", provider, status, error)
@@ -50,6 +57,14 @@ def geocode(query):
             if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
                 raise ValueError("Coordinates must be latitude, longitude within valid geographic bounds.")
             return {"name": query, "coordinates": [longitude, latitude]}
+    try:
+        return geocode_photon(query)
+    except ProviderUnavailable:
+        # Photon refuses connections from some cloud hosts; fall back to Open-Meteo.
+        return geocode_open_meteo(query)
+
+
+def geocode_photon(query):
     data = get_json(
         "Photon geocoding", f"{settings.PHOTON_URL.rstrip('/')}/api/",
         {"q": query, "limit": 1, "layer": "city"},
@@ -67,6 +82,48 @@ def geocode(query):
         return {"name": label or query, "coordinates": feature["geometry"]["coordinates"]}
     except (KeyError, IndexError, TypeError) as error:
         raise ProviderError(f"No city found for '{query}'. Try a city with its state/country, or latitude, longitude.") from error
+
+
+
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
+    "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+    "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
+    "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri",
+    "MT": "Montana", "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
+    "NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio",
+    "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+    "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+    "VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+    "DC": "District of Columbia",
+}
+COUNTRY_ALIASES = {"usa": "us", "united states of america": "us", "uk": "gb"}
+
+
+def geocode_open_meteo(query):
+    """Search by city name, then prefer the result matching the state/country after the commas."""
+    name, *context = [piece.strip() for piece in query.split(",") if piece.strip()]
+    data = get_json("Open-Meteo geocoding", settings.GEOCODING_URL, {
+        "name": name, "count": 10, "language": "en", "format": "json",
+    })
+    wanted = set()
+    for piece in context:
+        wanted.add(piece.lower())
+        wanted.add(COUNTRY_ALIASES.get(piece.lower(), piece.lower()))
+        if piece.upper() in US_STATES:
+            wanted.add(US_STATES[piece.upper()].lower())
+
+    def score(result):
+        fields = {str(result.get(key, "")).lower() for key in ("admin1", "country", "country_code")}
+        return len(wanted & fields)
+
+    places = [result for result in data.get("results") or [] if str(result.get("feature_code", "")).startswith("PPL")]
+    if not places:
+        raise ProviderError(f"No city found for '{query}'. Try a city with its state/country, or latitude, longitude.")
+    best = max(places, key=score)  # max keeps the first (most relevant) result on ties
+    label = ", ".join(dict.fromkeys(str(best[key]) for key in ("name", "admin1", "country") if best.get(key)))
+    return {"name": label, "coordinates": [best["longitude"], best["latitude"]]}
 
 
 def request_routes(coordinates, alternatives):

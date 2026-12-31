@@ -21,7 +21,7 @@ React + Django app that compares three road routes for a truck and recommends th
 | Frontend | React 19, Vite, Leaflet 1.9 (CDN), OpenStreetMap tiles |
 | Backend | Django 6 (Python 3.12+), `requests` |
 | Routing | [OSRM](https://project-osrm.org/) public server |
-| Geocoding | [Photon](https://photon.komoot.io/) (OpenStreetMap) |
+| Geocoding | [Photon](https://photon.komoot.io/) (OpenStreetMap), falling back to [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) |
 | Weather | [Open-Meteo](https://open-meteo.com/) hourly forecast |
 
 No API keys or database are needed. Configuration (Django secret key, provider URLs) is read from environment variables, or from `backend/.env` locally.
@@ -55,11 +55,11 @@ The `Dockerfile` builds the React app and serves it from Django (WhiteNoise + Gu
 | `DJANGO_SECRET_KEY` | Required when `DJANGO_DEBUG` is not `true` (Render generates one) |
 | `DJANGO_DEBUG` | `false` in production (the Dockerfile sets this) |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated hostnames (added automatically on Render) |
-| `OSRM_URL`, `PHOTON_URL`, `WEATHER_URL` | Optional: point to other provider instances |
+| `OSRM_URL`, `PHOTON_URL`, `GEOCODING_URL`, `WEATHER_URL` | Optional: point to other provider instances |
 
 ## How it works
 
-1. **Geocoding.** City names go to Photon; `latitude, longitude` input skips geocoding.
+1. **Geocoding.** City names go to Photon. Photon refuses connections from some cloud hosts (including Render), so if it can't be reached the app uses Open-Meteo's geocoder and picks the result matching the state/country you typed. `latitude, longitude` input skips geocoding.
 2. **Routes.** OSRM is asked for alternatives. The public server often returns fewer than three, so the app then requests routes through a waypoint on each side of the direct line. Duplicate routes and detours longer than 2.5× the main route are rejected. These routes are labeled "via detour" in the UI.
 3. **Checkpoints.** Points are placed every 10/25/50 road miles, plus the origin and destination. Each checkpoint's ETA uses OSRM's per-segment travel times, so slow and fast stretches are reflected rather than one average speed.
 4. **Weather.** One batched Open-Meteo request per 30 points. Each checkpoint uses the forecast hour that covers its ETA.
@@ -95,7 +95,7 @@ Where the spec leaves room, these are the choices made:
 cd frontend && npm run lint && npm run build
 ```
 
-The 34 backend tests cover every threshold boundary, the load rules, worst-condition aggregation, each recommendation tie-breaker, No Travel exclusion, distance-weighted risk miles, checkpoint spacing and ETAs, unit conversion, provider errors, request validation and a full API run with mocked providers. They make no external calls.
+The 36 backend tests cover every threshold boundary, the load rules, worst-condition aggregation, each recommendation tie-breaker, No Travel exclusion, distance-weighted risk miles, checkpoint spacing and ETAs, unit conversion, provider errors, request validation and a full API run with mocked providers. They make no external calls.
 
 ## API
 
