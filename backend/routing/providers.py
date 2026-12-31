@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 METERS_PER_MILE = 1609.344
+logger = logging.getLogger(__name__)
 
 
 class ProviderError(Exception):
@@ -30,6 +32,8 @@ def get_json(provider, url, params):
     except requests.Timeout as error:
         raise ProviderError(f"{provider} timed out. Please try again.") from error
     except (requests.RequestException, ValueError) as error:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        logger.warning("%s request failed (status %s): %s", provider, status, error)
         raise ProviderError(f"{provider} is unavailable or rejected the request. Check API configuration, limits and connectivity.") from error
     cache.set(cache_key, data)
     return data

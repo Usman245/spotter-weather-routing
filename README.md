@@ -2,7 +2,7 @@
 
 React + Django app that compares three road routes for a truck and recommends the safest one based on weather at the truck's arrival time, load weight and travel time.
 
-**Live app:** _add your hosted URL here_ · **Walkthrough:** _add your Loom link here_
+**Live app:** https://spotter-weather-routing-kjr0.onrender.com (free tier: the first request after idle can take ~50 s to wake up) · **Walkthrough:** _add your Loom link here_
 
 ## Features
 
